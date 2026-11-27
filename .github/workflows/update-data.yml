@@ -1,0 +1,48 @@
+name: Update COMITIA data
+
+on:
+  schedule:
+    - cron: "0 0 1 * *" # 毎月1日 09:00 JST
+  workflow_dispatch: # Actions タブから手動でも実行できる
+
+permissions:
+  contents: write # index.html をコミットする
+  pages: write # GitHub Pages の再ビルドを依頼する
+  actions: write # スケジュール実行の停止を防ぐ
+
+concurrency:
+  group: update-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check for new circle lists
+        id: update
+        run: python3 scripts/update.py index.html
+
+      - name: Commit and push
+        if: steps.update.outputs.changed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.html
+          git commit -m "data: add COMITIA${{ steps.update.outputs.events }}"
+          git push
+
+      - name: Rebuild GitHub Pages
+        if: steps.update.outputs.changed == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/${{ github.repository }}/pages/builds"
+
+      # 公開リポジトリでは60日間動きがないとスケジュール実行が止まるため、毎回有効化し直す
+      - name: Keep the monthly schedule active
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/update-data.yml/enable"
